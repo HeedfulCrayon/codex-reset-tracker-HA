@@ -1,0 +1,12 @@
+{
+  "domain": "codex_reset_tracker",
+  "name": "Codex Reset Tracker",
+  "codeowners": ["@HeedfulCrayon"],
+  "config_flow": true,
+  "documentation": "https://github.com/HeedfulCrayon/codex-reset-tracker-HA",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/HeedfulCrayon/codex-reset-tracker-HA/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
