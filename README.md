@@ -1,6 +1,6 @@
 # Codex Reset Tracker for Home Assistant
 
-Put the community forecast for **unscheduled global Codex quota resets** on a Home Assistant dashboard or use it in an automation. [Data: codex-reset.com](https://codex-reset.com/).
+Put the community forecast and confirmed Codex reset announcements on a Home Assistant dashboard or use them in automations. [Data: codex-reset.com](https://codex-reset.com/).
 
 This integration does **not** read your OpenAI account, tell you how much quota you have left, or predict your regular 5-hour/weekly refill. It reports the provider's global-only forecast, not the website's separate combined forecast for global resets or new banked resets. These are estimates, not a reset schedule or a promise that your account will receive one.
 
@@ -35,6 +35,8 @@ cards:
         name: Chance in the next 48 hours
       - entity: sensor.codex_reset_tracker_last_reported_global_reset
         name: Last reported global reset
+      - entity: sensor.codex_reset_tracker_last_confirmed_reset
+        name: Last confirmed reset (timeline)
       - entity: sensor.codex_reset_tracker_forecast_updated
         name: Forecast updated
 ```
@@ -43,13 +45,17 @@ The chance sensors also have a `confidence` attribute from the provider (when av
 
 ## Data and availability
 
-The integration polls the [documented public forecast API](https://codex-reset.com/developers/) every 15 minutes under normal conditions and respects rate limits. Home Assistant sends an anonymous request to `codex-reset.com`; it does not send your account, quota or Home Assistant entity data. The displayed chances come directly from the source's rounded 24-hour and 48-hour forecast, not from a model this integration runs. If a refresh fails, or the forecast timestamp is more than six hours old or more than five minutes ahead, forecast entities become unavailable rather than reporting `0%`. This check runs on each provider response.
+The integration polls the [public forecast and timeline APIs](https://codex-reset.com/developers/) every **5 minutes** each under normal conditions. Requests are staggered to allow at least one minute between calls to either endpoint and honor `Retry-After`. The timeline's first poll takes place about a minute after setup. Home Assistant does not send your account, quota, or entity data to the provider.
 
-A high forecast isn't proof a reset happened. If you want an alert when the source reports a reset, trigger on a change to **Last reported global reset** and ignore transitions to or from `unknown` and `unavailable`. That avoids alerts at startup or after an outage, but also means the automation won't alert on a reset first seen when recovering from an outage.
+The displayed chances are the source's rounded 24- and 48-hour forecast. Forecast entities become unavailable rather than showing `0%` if the forecast request fails or its timestamp is more than six hours old or five minutes ahead. **Last reported global reset** remains the forecast's `last_reset_at` field.
+
+**Last confirmed reset** is the newest valid `announced_at` timestamp in `/api/timeline` with `group: reset` and `announcement_state: announced`. This uses the same confirmation rule as the provider's ✅ Telegram alert. A rising probability or an unannounced event does not move this sensor. It is `unknown` until there is a matching event, and `unavailable` if a timeline refresh fails. The `event_id` attribute identifies the announcement when the provider supplies it.
+
+For reset alerts, trigger on **Last confirmed reset** and compare the old and new timestamps. Alert only when both are valid and the new one is strictly later. This avoids startup alerts and alerts on older feed entries, but skips resets first detected after an `unknown` or `unavailable` period.
 
 ## Development
 
-Use Python 3.14 in a virtual environment. The tests exercise Home Assistant Core with mocked forecast data and do not call the public API.
+Use Python 3.14 in a virtual environment. The tests exercise Home Assistant Core with mocked forecast and timeline data and do not call the public API.
 
 ```sh
 python -m pip install -r requirements_test.txt

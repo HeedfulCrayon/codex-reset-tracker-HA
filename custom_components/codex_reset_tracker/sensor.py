@@ -13,16 +13,16 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
-from . import FORECAST_URL, Forecast, ForecastConfigEntry
+from . import FORECAST_URL, TIMELINE_URL, ConfirmedReset, Forecast, TrackerConfigEntry
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ForecastConfigEntry,
+    entry: TrackerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Add the global reset forecast sensors."""
-    coordinator = entry.runtime_data
+    """Add the global reset forecast and timeline sensors."""
+    coordinator = entry.runtime_data.forecast
     async_add_entities(
         [
             ChanceSensor(coordinator, 24, lambda forecast: forecast.chance_24h),
@@ -40,6 +40,7 @@ async def async_setup_entry(
                 "Last reported global reset",
                 lambda forecast: forecast.last_reset_at,
             ),
+            ConfirmedResetSensor(entry.runtime_data.timeline),
         ]
     )
 
@@ -107,3 +108,29 @@ class TimestampSensor(ForecastSensor):
     def native_value(self) -> datetime | None:
         """Return the reported date, if valid."""
         return self._value(self.coordinator.data)
+
+
+class ConfirmedResetSensor(
+    CoordinatorEntity[DataUpdateCoordinator[ConfirmedReset | None]], SensorEntity
+):
+    """Timestamp of the latest officially announced reset on the timeline."""
+
+    _attr_name = "Codex Reset Tracker Last confirmed reset"
+    _attr_unique_id = "last_confirmed_reset"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_attribution = "Data: codex-reset.com"
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the announced reset timestamp, never a probability."""
+        event = self.coordinator.data
+        return event.timestamp if event is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        """Expose the source and its event identifier, if provided."""
+        attrs = {"source_url": TIMELINE_URL}
+        event = self.coordinator.data
+        if event is not None and event.event_id is not None:
+            attrs["event_id"] = event.event_id
+        return attrs
