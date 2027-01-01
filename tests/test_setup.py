@@ -282,7 +282,7 @@ async def test_scheduled_refresh_recovers_after_retry_after(
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(URL, status=429, headers={"Retry-After": "300"})
-    await advance(901)
+    await advance(301)
     assert len(aioclient_mock.mock_calls) == 1
     assert hass.states.get(entity_id).state == "unavailable"
 

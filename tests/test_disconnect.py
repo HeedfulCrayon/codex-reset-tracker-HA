@@ -5,6 +5,7 @@ import gc
 import json
 import socket
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import aiohttp
 import pytest_socket
@@ -16,6 +17,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 async def test_disconnect_sends_one_request_and_cleans_failed_session(
     hass, enable_custom_integrations, tmp_path, monkeypatch
 ):
+    from custom_components import codex_reset_tracker
+
     # Permit only Unix connections; the HA test plugin normally blocks those too.
     monkeypatch.setattr(socket.socket, "connect", socket.socket.connect)
     pytest_socket.socket_allow_hosts([], allow_unix_socket=True)
@@ -23,11 +26,23 @@ async def test_disconnect_sends_one_request_and_cleans_failed_session(
     requests = []
     sessions = []
     reply_success = False
-    connector = aiohttp.UnixConnector(path=socket_path)
+    clock = SimpleNamespace(value=1000.0)
+    monkeypatch.setattr(
+        codex_reset_tracker, "time", SimpleNamespace(monotonic=lambda: clock.value)
+    )
+
+    class SlowFirstConnection(aiohttp.UnixConnector):
+        async def _create_connection(self, *args, **kwargs):
+            if not requests:
+                clock.value += 20
+            return await super()._create_connection(*args, **kwargs)
+
+    connector = SlowFirstConnection(path=socket_path)
 
     async def disconnect(reader, writer):
         try:
-            requests.append(await reader.readuntil(b"\r\n\r\n"))
+            request = await reader.readuntil(b"\r\n\r\n")
+            requests.append((request, clock.value))
             sessions.extend(
                 obj
                 for obj in gc.get_objects()
@@ -65,10 +80,14 @@ async def test_disconnect_sends_one_request_and_cleans_failed_session(
         assert len(requests) == 1
         assert len(sessions) == 1 and sessions[0].closed
         reply_success = True
-        hass.data["codex_reset_tracker_deadline"] = 0
+        clock.value = 1061.0
+        assert not await hass.config_entries.async_reload(entry.entry_id)
+        assert len(requests) == 1  # The cooldown starts after the slow connection.
+        clock.value = 1080.0
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert len(requests) == 2
+        assert requests[1][1] - requests[0][1] == 60
         assert len(sessions) == 2 and not sessions[1].closed
         assert await hass.config_entries.async_unload(entry.entry_id)
         assert sessions[1].closed
