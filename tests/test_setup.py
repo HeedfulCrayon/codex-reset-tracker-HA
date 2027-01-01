@@ -136,7 +136,7 @@ async def test_rapid_refresh_obeys_provider_cooldown(
     entry = MockConfigEntry(domain="codex_reset_tracker", unique_id="global", data={})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await entry.runtime_data.forecast.async_refresh()
+    await entry.runtime_data.async_refresh()
     assert len(aioclient_mock.mock_calls) == 1
     assert (
         hass.states.get("sensor.codex_reset_tracker_global_reset_chance_24h").state
@@ -232,13 +232,13 @@ async def test_runtime_failure_recovers(
     aioclient_mock.clear_requests()
     aioclient_mock.get(URL, status=500)
     hass.data["codex_reset_tracker_deadline"] = 0
-    await entry.runtime_data.forecast.async_refresh()
+    await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == "unavailable"
     aioclient_mock.clear_requests()
     aioclient_mock.get(URL, json=payload)
     hass.data["codex_reset_tracker_deadline"] = 0
-    await entry.runtime_data.forecast.async_refresh()
+    await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == "11"
 
@@ -249,7 +249,6 @@ async def test_scheduled_refresh_recovers_after_retry_after(
     from time import monotonic
     from types import SimpleNamespace
 
-    from homeassistant.helpers import entity_registry as er
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
     from custom_components import codex_reset_tracker
@@ -275,13 +274,6 @@ async def test_scheduled_refresh_recovers_after_retry_after(
 
     entry = MockConfigEntry(domain="codex_reset_tracker", unique_id="global", data={})
     entry.add_to_hass(hass)
-    er.async_get(hass).async_get_or_create(
-        "sensor",
-        "codex_reset_tracker",
-        "last_confirmed_reset",
-        config_entry=entry,
-        disabled_by=er.RegistryEntryDisabler.USER,
-    )
     aioclient_mock.get(URL, json=forecast(0))
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

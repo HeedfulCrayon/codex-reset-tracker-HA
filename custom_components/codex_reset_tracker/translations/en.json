@@ -1,1 +1,25 @@
-{"config":{"step":{"user":{"title":"Codex Reset Tracker","description":"Add the public global forecast from codex-reset.com. This is not personal account usage or a regular account refresh schedule."}},"abort":{"already_configured":"Only one Codex Reset Tracker can be configured."}}}
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Codex Reset Tracker",
+        "description": "Add the public global forecast and Reset Watch from codex-reset.com. This is not personal account usage or a regular account refresh schedule."
+      }
+    },
+    "abort": {
+      "already_configured": "Only one Codex Reset Tracker can be configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "reset_watch": {
+        "name": "Reset Watch",
+        "state": {
+          "no_active_watch": "No active watch",
+          "active_no_time": "Active — no time given",
+          "active_window": "Active — window announced"
+        }
+      }
+    }
+  }
+}

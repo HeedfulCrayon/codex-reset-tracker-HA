@@ -1,6 +1,6 @@
 # Codex Reset Tracker for Home Assistant
 
-Put the community forecast and confirmed Codex reset announcements on a Home Assistant dashboard or use them in automations. [Data: codex-reset.com](https://codex-reset.com/).
+Put the community forecast and advance Watches for unscheduled global Codex quota resets on a Home Assistant dashboard or use them in automations. [Data: codex-reset.com](https://codex-reset.com/).
 
 This integration does **not** read your OpenAI account, tell you how much quota you have left, or predict your regular 5-hour/weekly refill. It reports the provider's global-only forecast, not the website's separate combined forecast for global resets or new banked resets. These are estimates, not a reset schedule or a promise that your account will receive one.
 
@@ -35,27 +35,50 @@ cards:
         name: Chance in the next 48 hours
       - entity: sensor.codex_reset_tracker_last_reported_global_reset
         name: Last reported global reset
-      - entity: sensor.codex_reset_tracker_last_confirmed_reset
-        name: Last confirmed reset (timeline)
+      - entity: sensor.codex_reset_tracker_reset_watch
+        name: Reset Watch
       - entity: sensor.codex_reset_tracker_forecast_updated
         name: Forecast updated
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: sensor.codex_reset_tracker_reset_watch
+        state: active_window
+    card:
+      type: markdown
+      title: Announced reset window
+      content: >-
+        {% set watch = 'sensor.codex_reset_tracker_reset_watch' %}
+        {% set start = as_datetime(state_attr(watch, 'window_start'), default=none) %}
+        {% set end = as_datetime(state_attr(watch, 'window_end'), default=none) %}
+        {% set target = as_datetime(state_attr(watch, 'target_at'), default=none) %}
+        {% if start and end %}
+        {{ as_local(start).strftime('%b %d, %H:%M %Z') }} –
+        {{ as_local(end).strftime('%b %d, %H:%M %Z') }}.
+        {% if target %} Announced target: {{ as_local(target).strftime('%b %d, %H:%M %Z') }}. {% endif %}
+        This is a Watch, not a guaranteed reset time.
+        {% endif %}
 ```
 
 The chance sensors also have a `confidence` attribute from the provider (when available).
 
 ## Data and availability
 
-The integration polls the [public forecast and timeline APIs](https://codex-reset.com/developers/) every **5 minutes** each under normal conditions. Requests are staggered to allow at least one minute between calls to either endpoint and honor `Retry-After`. The timeline's first poll takes place about a minute after setup. Home Assistant does not send your account, quota, or entity data to the provider.
+The integration polls the [public forecast API](https://codex-reset.com/developers/) every **5 minutes** under normal conditions and honors `Retry-After`. The Reset Watch uses the same request; it doesn't require polling a second endpoint. Home Assistant does not send your account, quota, or entity data to the provider.
 
-The displayed chances are the source's rounded 24- and 48-hour forecast. Forecast entities become unavailable rather than showing `0%` if the forecast request fails or its timestamp is more than six hours old or five minutes ahead. **Last reported global reset** remains the forecast's `last_reset_at` field.
+The displayed chances are the source's rounded 24- and 48-hour forecast. Sensors become unavailable if the forecast request fails or its timestamp is more than six hours old or five minutes ahead. **Last reported global reset** remains the forecast's `last_reset_at`: a reset that has already occurred, not the next one.
 
-**Last confirmed reset** is the newest valid `announced_at` timestamp in `/api/timeline` with `group: reset` and `announcement_state: announced`. This uses the same confirmation rule as the provider's ✅ Telegram alert. A rising probability or an unannounced event does not move this sensor. It is `unknown` until there is a matching event, and `unavailable` if a timeline refresh fails. The `event_id` attribute identifies the announcement when the provider supplies it.
+**Reset Watch** uses the provider's active Watch and the timing in its [latest alert](https://codex-reset.com/openapi.json). High forecast odds alone do not open a Watch. It has three states:
 
-For reset alerts, trigger on **Last confirmed reset** and compare the old and new timestamps. Alert only when both are valid and the new one is strictly later. This avoids startup alerts and alerts on older feed entries, but skips resets first detected after an `unknown` or `unavailable` period.
+- `active_window` — an active Watch with `window_start` and `window_end` as UTC timestamps, plus `target_at` if the provider supplies a valid target within that window. The sensor clears the window when it ends, without an extra API request.
+- `active_no_time` — an active Watch with no usable time window.
+- `no_active_watch` — no current Watch, including when one expires, is superseded by a reset, or the provider says the reset is already done but hasn't verified it yet.
+
+A Watch is advance notice, not a scheduled or guaranteed reset. For an alert that a reset actually happened, use **Last reported global reset** and check that it moved forward.
 
 ## Development
 
-Use Python 3.14 in a virtual environment. The tests exercise Home Assistant Core with mocked forecast and timeline data and do not call the public API.
+Use Python 3.14 in a virtual environment. The tests exercise Home Assistant Core with mocked forecast data and do not call the public API.
 
 ```sh
 python -m pip install -r requirements_test.txt

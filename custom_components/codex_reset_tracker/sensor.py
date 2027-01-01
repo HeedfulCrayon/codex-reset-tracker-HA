@@ -6,14 +6,16 @@ from typing import ClassVar
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import PERCENTAGE, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
 )
+from homeassistant.util.dt import utcnow
 
-from . import FORECAST_URL, TIMELINE_URL, ConfirmedReset, Forecast, TrackerConfigEntry
+from . import FORECAST_URL, Forecast, ResetWatch, TrackerConfigEntry
 
 
 async def async_setup_entry(
@@ -21,8 +23,8 @@ async def async_setup_entry(
     entry: TrackerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Add the global reset forecast and timeline sensors."""
-    coordinator = entry.runtime_data.forecast
+    """Add the global reset forecast and Watch sensors."""
+    coordinator = entry.runtime_data
     async_add_entities(
         [
             ChanceSensor(coordinator, 24, lambda forecast: forecast.chance_24h),
@@ -40,7 +42,7 @@ async def async_setup_entry(
                 "Last reported global reset",
                 lambda forecast: forecast.last_reset_at,
             ),
-            ConfirmedResetSensor(entry.runtime_data.timeline),
+            ResetWatchSensor(coordinator),
         ]
     )
 
@@ -110,27 +112,79 @@ class TimestampSensor(ForecastSensor):
         return self._value(self.coordinator.data)
 
 
-class ConfirmedResetSensor(
-    CoordinatorEntity[DataUpdateCoordinator[ConfirmedReset | None]], SensorEntity
-):
-    """Timestamp of the latest officially announced reset on the timeline."""
+class ResetWatchSensor(ForecastSensor):
+    """An advance Watch, distinct from an observed reset or forecast odds."""
 
-    _attr_name = "Codex Reset Tracker Last confirmed reset"
-    _attr_unique_id = "last_confirmed_reset"
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
-    _attr_attribution = "Data: codex-reset.com"
+    _attr_name = "Codex Reset Tracker Reset Watch"
+    _attr_unique_id = "reset_watch"
+    _attr_translation_key = "reset_watch"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options: ClassVar[list[str]] = [
+        "no_active_watch",
+        "active_no_time",
+        "active_window",
+    ]
+    _cancel_window_expiry: Callable[[], None] | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Expire a timed Watch locally without triggering another HTTP poll."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._cancel_expiry)
+        self._schedule_expiry()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._schedule_expiry()
+        super()._handle_coordinator_update()
+
+    @callback
+    def _cancel_expiry(self) -> None:
+        if self._cancel_window_expiry is not None:
+            self._cancel_window_expiry()
+            self._cancel_window_expiry = None
+
+    @callback
+    def _schedule_expiry(self) -> None:
+        self._cancel_expiry()
+        watch = self._active_watch
+        if watch is not None and watch.end_at is not None and self.available:
+            self._cancel_window_expiry = async_track_point_in_utc_time(
+                self.hass, self._expire_window, watch.end_at
+            )
+
+    @callback
+    def _expire_window(self, _now: datetime) -> None:
+        self._cancel_window_expiry = None
+        self.async_write_ha_state()
 
     @property
-    def native_value(self) -> datetime | None:
-        """Return the announced reset timestamp, never a probability."""
-        event = self.coordinator.data
-        return event.timestamp if event is not None else None
+    def _active_watch(self) -> ResetWatch | None:
+        watch = self.coordinator.data.watch
+        if watch is not None and watch.end_at is not None and watch.end_at <= utcnow():
+            return None
+        return watch
+
+    @property
+    def native_value(self) -> str:
+        """Distinguish inactive, untimed, and timed Watches."""
+        watch = self._active_watch
+        if watch is None:
+            return "no_active_watch"
+        return "active_window" if watch.end_at is not None else "active_no_time"
 
     @property
     def extra_state_attributes(self) -> dict[str, str]:
-        """Expose the source and its event identifier, if provided."""
-        attrs = {"source_url": TIMELINE_URL}
-        event = self.coordinator.data
-        if event is not None and event.event_id is not None:
-            attrs["event_id"] = event.event_id
+        """Expose the source's window and optional target in UTC."""
+        attrs = dict(self._attr_extra_state_attributes)
+        watch = self._active_watch
+        if (
+            self.available
+            and watch is not None
+            and watch.start_at is not None
+            and watch.end_at is not None
+        ):
+            attrs["window_start"] = watch.start_at.isoformat()
+            attrs["window_end"] = watch.end_at.isoformat()
+            if watch.target_at is not None:
+                attrs["target_at"] = watch.target_at.isoformat()
         return attrs
